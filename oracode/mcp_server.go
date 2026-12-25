@@ -439,13 +439,14 @@ func (s *MCPServer) handle(req mcpRequest) mcpResponse {
 			// ==================== PHASE 2: ANALYSIS & PLANNING ====================
 			{
 				Name:        "scalpel_prepare_edit_context",
-				Description: "Before modifying a symbol, get its source code (signature + body), reverse call graph (blast radius up to depth 3), and any module-specific constraints.",
+				Description: "Prepare a change-context packet before editing: exact source/signature, file hash, indexed references, direct/transitive blast radius, module constraints, evidence warnings, and language-aware verification hints. Treat missing/dynamic references as unknown, not proof of no impact.",
 				InputSchema: map[string]interface{}{
 					"type": "object",
 					"properties": map[string]interface{}{
 						"file":   map[string]string{"type": "string", "description": "File containing the symbol"},
 						"symbol": map[string]string{"type": "string", "description": "Symbol name to edit"},
 						"module": map[string]string{"type": "string", "description": "Optional module name to attach module summary"},
+						"depth":  map[string]string{"type": "integer", "description": "Blast-radius depth (default 3, maximum 6)"},
 					},
 					"required": []string{"file", "symbol"},
 				},
