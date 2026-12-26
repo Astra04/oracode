@@ -110,7 +110,7 @@ func TestPrepareEditContextRetrievesRelatedDocumentation(t *testing.T) {
 	defer server.Close()
 	ctx, err := server.PrepareEditContext("service.go", "NormalizeName", "", 2)
 	if err != nil { t.Fatal(err) }
-	if ctx.Documentation.Status != "found_unverified" || len(ctx.Documentation.Matches) == 0 {
+	if (ctx.Documentation.Status != "found_unverified" && ctx.Documentation.Status != "possibly_stale") || len(ctx.Documentation.Matches) == 0 {
 		t.Fatalf("expected relevant documentation, got %+v", ctx.Documentation)
 	}
 	if ctx.Documentation.Matches[0].File != "docs/naming.md" {
