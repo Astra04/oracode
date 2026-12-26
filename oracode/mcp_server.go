@@ -438,14 +438,56 @@ func (s *MCPServer) handle(req mcpRequest) mcpResponse {
 
 			// ==================== PHASE 2: ANALYSIS & PLANNING ====================
 			{
+				Name:        "scalpel_documentation_project_scope",
+				Description: "Build a documentation brief for a whole workspace or scoped SDK/plugin directory. Returns a source-file inventory grouped by language/extension and a bounded Git commit timeline with changed paths, so an LLM can document architecture and explain how the code evolved. Git messages and changed paths are historical evidence, not proof of intent; inspect diffs for important decisions.",
+				InputSchema: map[string]interface{}{
+					"type": "object",
+					"properties": map[string]interface{}{
+						"path": map[string]string{"type": "string", "description": "Optional workspace-relative directory or file scope, e.g. sdk or wordpress-plugin"},
+						"commit_limit": map[string]string{"type": "integer", "description": "Git history limit (default 30, maximum 100)"},
+					},
+				},
+			},
+			{
+				Name:        "scalpel_write_project_documentation",
+				Description: "Persist a page in a multi-page project documentation set under .oracode/docs/projects. Bind it to the source inventory fingerprint returned by scalpel_documentation_project_scope; refuses if any scoped source file changed. Use separate pages such as overview, architecture, modules, public-api, data-flows, security, testing, operations and history. Pages are drafts until verified.",
+				InputSchema: map[string]interface{}{
+					"type": "object",
+					"properties": map[string]interface{}{
+						"path": map[string]string{"type": "string", "description": "Same scope path used with scalpel_documentation_project_scope"},
+						"name": map[string]string{"type": "string", "description": "Page name, e.g. architecture or public-api"},
+						"scope_sha256": map[string]string{"type": "string", "description": "Exact scope_sha256 from scalpel_documentation_project_scope"},
+						"content": map[string]string{"type": "string", "description": "Complete Markdown page content"},
+						"expected_doc_sha256": map[string]string{"type": "string", "description": "Required when updating an existing page; hash of current page"},
+					},
+					"required": []string{"path", "name", "scope_sha256", "content"},
+				},
+			},
+			{
+				Name:        "scalpel_write_documentation_draft",
+				Description: "Persist an LLM-authored code documentation draft under .oracode/docs. Requires the current source SHA-256 from scalpel_prepare_edit_context; refuses stale source or unreviewed overwrites. Document purpose, behavior, contracts, callers, side effects, invariants, examples and unresolved questions. Drafts are explicitly marked unverified.",
+				InputSchema: map[string]interface{}{
+					"type": "object",
+					"properties": map[string]interface{}{
+						"file": map[string]string{"type": "string", "description": "Workspace-relative source file"},
+						"symbol": map[string]string{"type": "string", "description": "Exact symbol documented"},
+						"source_sha256": map[string]string{"type": "string", "description": "Exact current source hash from prepare_edit_context"},
+						"content": map[string]string{"type": "string", "description": "Markdown documentation content (without generated front matter)"},
+						"expected_doc_sha256": map[string]string{"type": "string", "description": "Required when updating an existing draft; hash of current documentation file"},
+					},
+					"required": []string{"file", "symbol", "source_sha256", "content"},
+				},
+			},
+			{
 				Name:        "scalpel_prepare_edit_context",
-				Description: "Before modifying a symbol, get its source code (signature + body), reverse call graph (blast radius up to depth 3), and any module-specific constraints.",
+				Description: "Prepare a code-aware evidence packet before editing: exact declaration/source fingerprint, indexed references, dependency blast radius, module constraints, and ranked related documentation from Markdown, text, HTML, YAML, JSON, TOML, XML, GraphQL and proto files. Reports missing or possibly stale docs, excerpts and hashes; binary PDF/Office files are detected but not parsed. Documentation relevance/freshness is heuristic, never proof. Treat missing/dynamic references as unknown.",
 				InputSchema: map[string]interface{}{
 					"type": "object",
 					"properties": map[string]interface{}{
 						"file":   map[string]string{"type": "string", "description": "File containing the symbol"},
 						"symbol": map[string]string{"type": "string", "description": "Symbol name to edit"},
 						"module": map[string]string{"type": "string", "description": "Optional module name to attach module summary"},
+						"depth":  map[string]string{"type": "integer", "description": "Blast-radius depth (default 3, maximum 6)"},
 					},
 					"required": []string{"file", "symbol"},
 				},
@@ -1654,6 +1696,38 @@ func (s *MCPServer) dispatchToolCall(req mcpRequest, toolName string, arguments 
 		return textResp(req.ID, renderModuleInfo(file, info))
 
 	// ===== PHASE 2: ANALYSIS & PLANNING =====
+	case "scalpel_documentation_project_scope":
+		path, _ := params.Arguments["path"].(string)
+		limit := intArg(params.Arguments, "commit_limit", defaultDocumentationHistoryLimit)
+		ctx, err := s.DocumentationProjectScope(path, limit)
+		if err != nil {
+			return errResp(req.ID, err.Error())
+		}
+		out, _ := json.MarshalIndent(ctx, "", "  ")
+		return textResp(req.ID, "## Documentation Project Scope\n```json\n"+string(out)+"\n```")
+
+	case "scalpel_write_project_documentation":
+		path, _ := params.Arguments["path"].(string)
+		name, _ := params.Arguments["name"].(string)
+		scopeHash, _ := params.Arguments["scope_sha256"].(string)
+		content, _ := params.Arguments["content"].(string)
+		expectedDocHash, _ := params.Arguments["expected_doc_sha256"].(string)
+		docPath, docHash, err := s.WriteProjectDocumentation(path, name, scopeHash, content, expectedDocHash)
+		if err != nil {
+			return errResp(req.ID, err.Error())
+		}
+		return textResp(req.ID, fmt.Sprintf("Project documentation saved: %s\\nDocumentation SHA-256: %s\\nStatus: draft / unverified.", docPath, docHash))
+
+	case "scalpel_write_documentation_draft":
+		file, _ := params.Arguments["file"].(string)
+		symbol, _ := params.Arguments["symbol"].(string)
+		sourceHash, _ := params.Arguments["source_sha256"].(string)
+		content, _ := params.Arguments["content"].(string)
+		expectedDocHash, _ := params.Arguments["expected_doc_sha256"].(string)
+		path, hash, err := s.WriteDocumentationDraft(file, symbol, sourceHash, content, expectedDocHash)
+		if err != nil { return errResp(req.ID, err.Error()) }
+		return textResp(req.ID, fmt.Sprintf("Documentation draft saved: %s\nDocumentation SHA-256: %s\nStatus: draft / unverified. Re-run scalpel_prepare_edit_context to retrieve it.", path, hash))
+
 	case "scalpel_prepare_edit_context":
 		file, _ := params.Arguments["file"].(string)
 		symbol, _ := params.Arguments["symbol"].(string)
@@ -1737,11 +1811,14 @@ func (s *MCPServer) dispatchToolCall(req mcpRequest, toolName string, arguments 
 			return errResp(req.ID, err.Error())
 		}
 		if def.Language != LanguageGo {
-			snippet, err := s.sourceRange(def.File, def.Line, def.Line+80)
+			if s.ops == nil {
+				return errResp(req.ID, "structured symbol reader unavailable")
+			}
+			snippet, err := s.ops.SymbolBody(def.File, name)
 			if err != nil {
 				return errResp(req.ID, err.Error())
 			}
-			return textResp(req.ID, snippet)
+			return textResp(req.ID, "## Symbol "+name+" in "+def.File+"\n\n"+snippet)
 		}
 		fset := token.NewFileSet()
 		file, err := parser.ParseFile(fset, "", data, 0)

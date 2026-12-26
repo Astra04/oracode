@@ -7,9 +7,11 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/dave/dst"
+	"github.com/odvcencio/gotreesitter"
 )
 
 type SurgicalOps struct {
@@ -176,6 +178,12 @@ func (s *SurgicalOps) mutateStructField(file, structName, payload string, add bo
 // decorator when it encounters certain Go syntax constructs (generics,
 // range-over-int, etc.). go/parser is thread-safe and needs no external mutex.
 func (s *SurgicalOps) SymbolSignature(file, name string) (string, error) {
+	if lang, ok := DetectOraLanguage(file); ok && lang != LanguageGo {
+		body, err := s.readStructuredSymbol(file, name)
+		if err != nil { return "", err }
+		line := strings.SplitN(body, "\n", 2)[0]
+		return strings.TrimSpace(line), nil
+	}
 	absPath, err := s.idx.Policy.ResolveWorkspacePath(file)
 	if err != nil {
 		return "", err
@@ -247,6 +255,9 @@ func formatAstValueSignature(tok string, vs *ast.ValueSpec) string {
 }
 
 func (s *SurgicalOps) SymbolBody(file, name string) (string, error) {
+	if lang, ok := DetectOraLanguage(file); ok && lang != LanguageGo {
+		return s.readStructuredSymbol(file, name)
+	}
 	absPath, err := s.idx.Policy.ResolveWorkspacePath(file)
 	if err != nil {
 		return "", err
@@ -284,6 +295,76 @@ func (s *SurgicalOps) SymbolBody(file, name string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("function %q not found in %s", name, file)
+}
+
+
+// readStructuredSymbol returns the exact CST range for a named declaration in
+// JavaScript, TypeScript, TSX or a Vue script block. It never substitutes an
+// arbitrary line window: unresolved or ambiguous symbols are explicit errors.
+func (s *SurgicalOps) readStructuredSymbol(file, name string) (string, error) {
+	lang, ok := DetectOraLanguage(file)
+	if !ok || lang == LanguageGo || lang == LanguageSQL {
+		return "", fmt.Errorf("structured symbol reading is not supported for %s", file)
+	}
+	absPath, err := s.idx.Policy.ResolveWorkspacePath(file)
+	if err != nil { return "", err }
+	source, err := os.ReadFile(absPath)
+	if err != nil { return "", err }
+
+	type candidate struct { source []byte; start, end int }
+	var matches []candidate
+	parse := func(src []byte, parseLang Language) error {
+		cst, parseErr := s.idx.Pool.ParseSource(file, parseLang, src)
+		if parseErr != nil { return parseErr }
+		defer cst.Release()
+		if cst.HasError() {
+			return fmt.Errorf("cannot safely locate %q: parser reported syntax errors in %s", name, file)
+		}
+		var walk func(*gotreesitter.Node)
+		walk = func(n *gotreesitter.Node) {
+			if n == nil { return }
+			nameNode := n.ChildByFieldName("name", cst.Tree.Language())
+			if nameNode != nil && strings.TrimSpace(nameNode.Text(src)) == name {
+				matches = append(matches, candidate{
+					source: append([]byte(nil), src...),
+					start: int(n.StartByte()), end: int(n.EndByte()),
+				})
+			}
+			for i := 0; i < n.ChildCount(); i++ { walk(n.Child(i)) }
+		}
+		walk(cst.Tree.RootNode())
+		return nil
+	}
+	if lang == LanguageVue {
+		blocks, parseErr := ParseVueSFC(strings.NewReader(string(source)))
+		if parseErr != nil { return "", parseErr }
+		for _, block := range blocks {
+			if block.Tag != "script" { continue }
+			scriptLang := LanguageJavaScript
+			switch strings.ToLower(block.Attrs["lang"]) {
+			case "ts": scriptLang = LanguageTypeScript
+			case "tsx": scriptLang = LanguageTSX
+			case "js", "": scriptLang = LanguageJavaScript
+			default: return "", fmt.Errorf("unsupported Vue script language %q in %s", block.Attrs["lang"], file)
+			}
+			if parseErr := parse([]byte(block.Content), scriptLang); parseErr != nil { return "", parseErr }
+		}
+	} else {
+		if err := parse(source, lang); err != nil { return "", err }
+	}
+	if len(matches) == 0 { return "", fmt.Errorf("symbol %q not found in structured source %s", name, file) }
+	sort.Slice(matches, func(i, j int) bool {
+		return matches[i].end-matches[i].start < matches[j].end-matches[j].start
+	})
+	best := matches[0]
+	bestLen := best.end-best.start
+	if len(matches) > 1 && matches[1].end-matches[1].start == bestLen {
+		return "", fmt.Errorf("symbol %q is ambiguous in %s (%d matching declarations)", name, file, len(matches))
+	}
+	if best.start < 0 || best.end > len(best.source) || best.start >= best.end {
+		return "", fmt.Errorf("invalid parser range for %q in %s", name, file)
+	}
+	return string(best.source[best.start:best.end]), nil
 }
 
 func parseDeclSnippet(snippet string) ([]dst.Decl, error) {
