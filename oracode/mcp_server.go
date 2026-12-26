@@ -1678,7 +1678,7 @@ func (s *MCPServer) dispatchToolCall(req mcpRequest, toolName string, arguments 
 		expectedDocHash, _ := params.Arguments["expected_doc_sha256"].(string)
 		path, hash, err := s.WriteDocumentationDraft(file, symbol, sourceHash, content, expectedDocHash)
 		if err != nil { return errResp(req.ID, err.Error()) }
-		return textResp(req.ID, fmt.Sprintf("Documentation draft saved: %s\\nDocumentation SHA-256: %s\\nStatus: draft / unverified. Re-run scalpel_prepare_edit_context to retrieve it.", path, hash))
+		return textResp(req.ID, fmt.Sprintf("Documentation draft saved: %s\nDocumentation SHA-256: %s\nStatus: draft / unverified. Re-run scalpel_prepare_edit_context to retrieve it.", path, hash))
 
 	case "scalpel_prepare_edit_context":
 		file, _ := params.Arguments["file"].(string)
