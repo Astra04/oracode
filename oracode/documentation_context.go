@@ -60,7 +60,7 @@ func collectDocumentationContext(root, sourceFile, symbol, signature string, ref
 		}
 		ext := strings.ToLower(filepath.Ext(path))
 		if binaryExt[ext] { unsupported[ext] = true; return nil }
-		if !textExt[ext] { return nil }
+		if !textExt[ext] || !isDocumentationCandidatePath(rel) { return nil }
 		result.ScannedFiles++
 		info, err := entry.Info()
 		if err != nil || info.Size() > maxDocumentationFileBytes { return nil }
@@ -71,7 +71,7 @@ func collectDocumentationContext(root, sourceFile, symbol, signature string, ref
 		for _, term := range terms {
 			term = strings.ToLower(strings.TrimSpace(term))
 			if len(term) < 2 { continue }
-			n := strings.Count(lower, term)
+			n := countTermOccurrences(lower, term)
 			if n > 0 { count += n; if term == strings.ToLower(symbol) { score += 12 } else { score += 5 }; if n > 5 { score += 2 } }
 		}
 		if score == 0 { return nil }
@@ -79,7 +79,7 @@ func collectDocumentationContext(root, sourceFile, symbol, signature string, ref
 		var snippets []string
 		for i, line := range lines {
 			ll, matched := strings.ToLower(line), false
-			for _, term := range terms { if len(term) >= 2 && strings.Contains(ll, strings.ToLower(term)) { matched = true; break } }
+			for _, term := range terms { if len(term) >= 2 && containsIdentifier(ll, strings.ToLower(term)) { matched = true; break } }
 			if matched {
 				start, end := i-1, i+2
 				if start < 0 { start = 0 }; if end > len(lines) { end = len(lines) }
@@ -136,5 +136,45 @@ func uniqueStringsNonEmpty(values []string) []string {
 
 func isLikelyText(data []byte) bool {
 	for _, b := range data { if b == 0 { return false } }
+	return true
+}
+
+func containsIdentifier(text, term string) bool {
+	for offset := 0; offset < len(text); {
+		i := strings.Index(text[offset:], term)
+		if i < 0 { return false }
+		start := offset + i
+		end := start + len(term)
+		leftOK := start == 0 || !isIdentifierByte(text[start-1])
+		rightOK := end >= len(text) || !isIdentifierByte(text[end])
+		if leftOK && rightOK { return true }
+		offset = start + 1
+	}
+	return false
+}
+
+func countTermOccurrences(text, term string) int {
+	count := 0
+	for offset := 0; offset < len(text); {
+		i := strings.Index(text[offset:], term)
+		if i < 0 { break }
+		start := offset + i
+		end := start + len(term)
+		if (start == 0 || !isIdentifierByte(text[start-1])) && (end >= len(text) || !isIdentifierByte(text[end])) { count++ }
+		offset = start + len(term)
+	}
+	return count
+}
+
+func isIdentifierByte(b byte) bool {
+	return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+}
+
+func isDocumentationCandidatePath(rel string) bool {
+	normalized := filepath.ToSlash(rel)
+	base := strings.ToLower(filepath.Base(normalized))
+	if strings.HasPrefix(normalized, ".oracode/") {
+		if strings.HasSuffix(base, "_graph.json") || base == "module_map.json" || base == "ast_index.json" { return false }
+	}
 	return true
 }
