@@ -181,7 +181,7 @@ func (s *SurgicalOps) SymbolSignature(file, name string) (string, error) {
 	if lang, ok := DetectOraLanguage(file); ok && lang != LanguageGo {
 		body, err := s.readStructuredSymbol(file, name)
 		if err != nil { return "", err }
-		line := strings.SplitN(body, "\\n", 2)[0]
+		line := strings.SplitN(body, "\n", 2)[0]
 		return strings.TrimSpace(line), nil
 	}
 	absPath, err := s.idx.Policy.ResolveWorkspacePath(file)
