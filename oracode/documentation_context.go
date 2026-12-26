@@ -118,7 +118,7 @@ func collectDocumentationContext(root, sourceFile, symbol, signature string, ref
 
 func defaultDocumentationSkipDir(name string) bool {
 	switch strings.ToLower(name) {
-	case ".git", ".oracode", "node_modules", "vendor", "dist", "build", "coverage", ".next", ".nuxt", "target":
+	case ".git", "node_modules", "vendor", "dist", "build", "coverage", ".next", ".nuxt", "target", "state", "cache":
 		return true
 	default:
 		return false
