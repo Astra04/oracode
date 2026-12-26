@@ -26,6 +26,7 @@ type EditContext struct {
 	Verification        []string         `json:"verification,omitempty"`
 	BlastRadius         *BlastRadiusNode `json:"blast_radius,omitempty"`
 	Module              *ModuleSummary   `json:"module_summary,omitempty"`
+	Documentation       DocumentationContext `json:"documentation"`
 	IndexFresh          bool             `json:"index_fresh"`
 	ReadyToEdit         bool             `json:"ready_to_edit"`
 	Warnings            []string         `json:"warnings,omitempty"`
@@ -160,6 +161,12 @@ func (s *MCPServer) PrepareEditContext(file, symbol, moduleName string, depth in
 		} else {
 			ctx.Warnings = append(ctx.Warnings, fmt.Sprintf("module summary unavailable: %v", e))
 		}
+	}
+	ctx.Documentation = collectDocumentationContext(s.idx.Policy.WorkspaceRoot, file, symbol, ctx.Signature, ctx.References, abs)
+	if ctx.Documentation.Status == "missing" {
+		ctx.Warnings = append(ctx.Warnings, "no matching project documentation found; document the behavior and contracts after verification")
+	} else if ctx.Documentation.Status == "possibly_stale" {
+		ctx.Warnings = append(ctx.Warnings, "related documentation predates the current source file; treat it as potentially stale and verify against code")
 	}
 	if len(ctx.References) == 0 {
 		ctx.Warnings = append(ctx.Warnings, "no indexed references found; dynamic/runtime consumers may still exist")
