@@ -1,0 +1,141 @@
+package oracode
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+const (
+	maxDocumentationFileBytes = 1 << 20
+	maxDocumentationMatches   = 8
+	maxDocumentationSnippet   = 2400
+)
+
+type DocumentationContext struct {
+	Status             string               `json:"status"`
+	ScannedFiles       int                  `json:"scanned_files"`
+	Matches            []DocumentationMatch `json:"matches,omitempty"`
+	UnsupportedFormats []string             `json:"unsupported_formats,omitempty"`
+	Assessment         string               `json:"assessment"`
+}
+
+type DocumentationMatch struct {
+	File       string `json:"file"`
+	Extension  string `json:"extension"`
+	Score      int    `json:"relevance_score"`
+	MatchCount int    `json:"match_count"`
+	StaleHint  string `json:"stale_hint"`
+	Snippet    string `json:"snippet"`
+	SHA256     string `json:"sha256"`
+}
+
+// collectDocumentationContext searches bounded, text-readable project artefacts.
+// It deliberately labels relevance and freshness as heuristic rather than fact.
+func collectDocumentationContext(root, sourceFile, symbol, signature string, refs []ReferenceSite, sourceAbs string) DocumentationContext {
+	result := DocumentationContext{Status: "missing", Assessment: "No matching documentation was found. This is a documentation gap, not evidence that the behavior is undocumented elsewhere."}
+	sourceInfo, _ := os.Stat(sourceAbs)
+	sourceBase := strings.TrimSuffix(filepath.Base(sourceFile), filepath.Ext(sourceFile))
+	terms := []string{symbol, sourceBase}
+	for _, ref := range refs {
+		base := strings.TrimSuffix(filepath.Base(ref.File), filepath.Ext(ref.File))
+		if base != "" && base != sourceBase { terms = append(terms, base) }
+	}
+	terms = uniqueStringsNonEmpty(terms)
+	textExt := map[string]bool{".md":true, ".mdx":true, ".rst":true, ".txt":true, ".adoc":true, ".asciidoc":true, ".html":true, ".htm":true, ".yaml":true, ".yml":true, ".json":true, ".toml":true, ".xml":true, ".proto":true, ".graphql":true, ".gql":true}
+	binaryExt := map[string]bool{".pdf":true, ".doc":true, ".docx":true, ".odt":true, ".ppt":true, ".pptx":true, ".xls":true, ".xlsx":true}
+	unsupported := map[string]bool{}
+	type ranked struct { match DocumentationMatch }
+	var rankedMatches []ranked
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil { return nil }
+		rel, err := filepath.Rel(root, path)
+		if err != nil { return nil }
+		if entry.IsDir() {
+			if rel != "." && defaultDocumentationSkipDir(entry.Name()) { return filepath.SkipDir }
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(path))
+		if binaryExt[ext] { unsupported[ext] = true; return nil }
+		if !textExt[ext] { return nil }
+		result.ScannedFiles++
+		info, err := entry.Info()
+		if err != nil || info.Size() > maxDocumentationFileBytes { return nil }
+		data, err := os.ReadFile(path)
+		if err != nil || !isLikelyText(data) { return nil }
+		lower := strings.ToLower(string(data))
+		score, count := 0, 0
+		for _, term := range terms {
+			term = strings.ToLower(strings.TrimSpace(term))
+			if len(term) < 2 { continue }
+			n := strings.Count(lower, term)
+			if n > 0 { count += n; if term == strings.ToLower(symbol) { score += 12 } else { score += 5 }; if n > 5 { score += 2 } }
+		}
+		if score == 0 { return nil }
+		lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+		var snippets []string
+		for i, line := range lines {
+			ll, matched := strings.ToLower(line), false
+			for _, term := range terms { if len(term) >= 2 && strings.Contains(ll, strings.ToLower(term)) { matched = true; break } }
+			if matched {
+				start, end := i-1, i+2
+				if start < 0 { start = 0 }; if end > len(lines) { end = len(lines) }
+				snippets = append(snippets, strings.Join(lines[start:end], "\n"))
+				i = end-1
+				if len(snippets) >= 3 { break }
+			}
+		}
+		snippet := strings.Join(snippets, "\n---\n")
+		if len(snippet) > maxDocumentationSnippet { snippet = snippet[:maxDocumentationSnippet] + "\n[snippet truncated]" }
+		staleHint := "unknown"
+		if sourceInfo != nil {
+			if info.ModTime().Before(sourceInfo.ModTime()) { staleHint = "documentation predates source file (possible staleness; not proof)" } else { staleHint = "documentation is not older than source file; semantic freshness still unverified" }
+		}
+		sum := sha256.Sum256(data)
+		rankedMatches = append(rankedMatches, ranked{DocumentationMatch{File:filepath.ToSlash(rel), Extension:ext, Score:score, MatchCount:count, StaleHint:staleHint, Snippet:snippet, SHA256:hex.EncodeToString(sum[:])}})
+		return nil
+	})
+	sort.Slice(rankedMatches, func(i,j int) bool {
+		if rankedMatches[i].match.Score == rankedMatches[j].match.Score { return rankedMatches[i].match.File < rankedMatches[j].match.File }
+		return rankedMatches[i].match.Score > rankedMatches[j].match.Score
+	})
+	for ext := range unsupported { result.UnsupportedFormats = append(result.UnsupportedFormats, ext) }
+	sort.Strings(result.UnsupportedFormats)
+	if len(rankedMatches) > maxDocumentationMatches { rankedMatches = rankedMatches[:maxDocumentationMatches] }
+	for _, item := range rankedMatches { result.Matches = append(result.Matches, item.match) }
+	if len(result.Matches) > 0 {
+		result.Status = "found_unverified"
+		result.Assessment = "Relevant documentation passages were found and ranked by symbol/file-name matches. Relevance is heuristic; confirm claims against current code and contracts before relying on them."
+		for _, m := range result.Matches { if strings.HasPrefix(m.StaleHint, "documentation predates") { result.Status = "possibly_stale"; break } }
+	}
+	if len(result.UnsupportedFormats) > 0 { result.Assessment += " Binary PDF/office documents were detected but not parsed; a safe text-extraction adapter is needed to use their contents." }
+	return result
+}
+
+func defaultDocumentationSkipDir(name string) bool {
+	switch strings.ToLower(name) {
+	case ".git", ".oracode", "node_modules", "vendor", "dist", "build", "coverage", ".next", ".nuxt", "target":
+		return true
+	default:
+		return false
+	}
+}
+
+func uniqueStringsNonEmpty(values []string) []string {
+	seen := map[string]bool{}
+	out := make([]string,0,len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value != "" && !seen[value] { seen[value] = true; out = append(out,value) }
+	}
+	return out
+}
+
+func isLikelyText(data []byte) bool {
+	for _, b := range data { if b == 0 { return false } }
+	return true
+}
