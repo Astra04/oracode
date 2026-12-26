@@ -438,6 +438,21 @@ func (s *MCPServer) handle(req mcpRequest) mcpResponse {
 
 			// ==================== PHASE 2: ANALYSIS & PLANNING ====================
 			{
+				Name:        "scalpel_write_documentation_draft",
+				Description: "Persist an LLM-authored code documentation draft under .oracode/docs. Requires the current source SHA-256 from scalpel_prepare_edit_context; refuses stale source or unreviewed overwrites. Document purpose, behavior, contracts, callers, side effects, invariants, examples and unresolved questions. Drafts are explicitly marked unverified.",
+				InputSchema: map[string]interface{}{
+					"type": "object",
+					"properties": map[string]interface{}{
+						"file": map[string]string{"type": "string", "description": "Workspace-relative source file"},
+						"symbol": map[string]string{"type": "string", "description": "Exact symbol documented"},
+						"source_sha256": map[string]string{"type": "string", "description": "Exact current source hash from prepare_edit_context"},
+						"content": map[string]string{"type": "string", "description": "Markdown documentation content (without generated front matter)"},
+						"expected_doc_sha256": map[string]string{"type": "string", "description": "Required when updating an existing draft; hash of current documentation file"},
+					},
+					"required": []string{"file", "symbol", "source_sha256", "content"},
+				},
+			},
+			{
 				Name:        "scalpel_prepare_edit_context",
 				Description: "Prepare a code-aware evidence packet before editing: exact declaration/source fingerprint, indexed references, dependency blast radius, module constraints, and ranked related documentation from Markdown, text, HTML, YAML, JSON, TOML, XML, GraphQL and proto files. Reports missing or possibly stale docs, excerpts and hashes; binary PDF/Office files are detected but not parsed. Documentation relevance/freshness is heuristic, never proof. Treat missing/dynamic references as unknown.",
 				InputSchema: map[string]interface{}{
@@ -1655,6 +1670,16 @@ func (s *MCPServer) dispatchToolCall(req mcpRequest, toolName string, arguments 
 		return textResp(req.ID, renderModuleInfo(file, info))
 
 	// ===== PHASE 2: ANALYSIS & PLANNING =====
+	case "scalpel_write_documentation_draft":
+		file, _ := params.Arguments["file"].(string)
+		symbol, _ := params.Arguments["symbol"].(string)
+		sourceHash, _ := params.Arguments["source_sha256"].(string)
+		content, _ := params.Arguments["content"].(string)
+		expectedDocHash, _ := params.Arguments["expected_doc_sha256"].(string)
+		path, hash, err := s.WriteDocumentationDraft(file, symbol, sourceHash, content, expectedDocHash)
+		if err != nil { return errResp(req.ID, err.Error()) }
+		return textResp(req.ID, fmt.Sprintf("Documentation draft saved: %s\\nDocumentation SHA-256: %s\\nStatus: draft / unverified. Re-run scalpel_prepare_edit_context to retrieve it.", path, hash))
+
 	case "scalpel_prepare_edit_context":
 		file, _ := params.Arguments["file"].(string)
 		symbol, _ := params.Arguments["symbol"].(string)
