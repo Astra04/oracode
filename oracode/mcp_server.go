@@ -1745,7 +1745,7 @@ func (s *MCPServer) dispatchToolCall(req mcpRequest, toolName string, arguments 
 			if err != nil {
 				return errResp(req.ID, err.Error())
 			}
-			return textResp(req.ID, "## Symbol "+name+" in "+def.File+"\\n\\n"+snippet)
+			return textResp(req.ID, "## Symbol "+name+" in "+def.File+"\n\n"+snippet)
 		}
 		fset := token.NewFileSet()
 		file, err := parser.ParseFile(fset, "", data, 0)
