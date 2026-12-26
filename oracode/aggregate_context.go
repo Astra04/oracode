@@ -95,7 +95,14 @@ func (s *MCPServer) PrepareEditContext(file, symbol, moduleName string, depth in
 	if ctx.Language == "" {
 		ctx.Language = def.Language
 	}
-	ctx.Imports = append([]string(nil), def.Imports...)
+	// Imports are indexed on the file-level _module_ record rather than
+	// copied onto each individual definition.
+	for _, moduleSymbol := range s.idx.FindDefinitions("_module_") {
+		if moduleSymbol != nil && cleanPath(moduleSymbol.File) == file {
+			ctx.Imports = append([]string(nil), moduleSymbol.Imports...)
+			break
+		}
+	}
 	sort.Strings(ctx.Imports)
 
 	ops := NewSurgicalOps(s.idx)
