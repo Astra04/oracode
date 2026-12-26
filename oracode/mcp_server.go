@@ -439,7 +439,7 @@ func (s *MCPServer) handle(req mcpRequest) mcpResponse {
 			// ==================== PHASE 2: ANALYSIS & PLANNING ====================
 			{
 				Name:        "scalpel_prepare_edit_context",
-				Description: "Prepare a change-context packet before editing: exact source/signature, file hash, indexed references, direct/transitive blast radius, module constraints, evidence warnings, and language-aware verification hints. Treat missing/dynamic references as unknown, not proof of no impact.",
+				Description: "Prepare a code-aware evidence packet before editing: exact declaration/source fingerprint, indexed references, dependency blast radius, module constraints, and ranked related documentation from Markdown, text, HTML, YAML, JSON, TOML, XML, GraphQL and proto files. Reports missing or possibly stale docs, excerpts and hashes; binary PDF/Office files are detected but not parsed. Documentation relevance/freshness is heuristic, never proof. Treat missing/dynamic references as unknown.",
 				InputSchema: map[string]interface{}{
 					"type": "object",
 					"properties": map[string]interface{}{
