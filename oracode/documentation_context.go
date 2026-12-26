@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -31,11 +32,14 @@ type DocumentationMatch struct {
 	StaleHint  string `json:"stale_hint"`
 	Snippet    string `json:"snippet"`
 	SHA256     string `json:"sha256"`
+	SourceBound bool `json:"source_bound,omitempty"`
+	FreshnessStatus string `json:"freshness_status,omitempty"`
+	Verification string `json:"verification,omitempty"`
 }
 
 // collectDocumentationContext searches bounded, text-readable project artefacts.
 // It deliberately labels relevance and freshness as heuristic rather than fact.
-func collectDocumentationContext(root, sourceFile, symbol, signature string, refs []ReferenceSite, sourceAbs string) DocumentationContext {
+func collectDocumentationContext(root, sourceFile, symbol, signature string, refs []ReferenceSite, sourceAbs, sourceHash string) DocumentationContext {
 	result := DocumentationContext{Status: "missing", Assessment: "No matching documentation was found. This is a documentation gap, not evidence that the behavior is undocumented elsewhere."}
 	sourceInfo, _ := os.Stat(sourceAbs)
 	sourceBase := strings.TrimSuffix(filepath.Base(sourceFile), filepath.Ext(sourceFile))
@@ -94,8 +98,23 @@ func collectDocumentationContext(root, sourceFile, symbol, signature string, ref
 		if sourceInfo != nil {
 			if info.ModTime().Before(sourceInfo.ModTime()) { staleHint = "documentation predates source file (possible staleness; not proof)" } else { staleHint = "documentation is not older than source file; semantic freshness still unverified" }
 		}
+		frontmatter := parseDocumentationFrontmatter(string(data))
+		docSource := strings.Trim(filepath.ToSlash(frontmatter["source_file"]), "\"'")
+		docSymbol := strings.Trim(frontmatter["source_symbol"], "\"'")
+		docSourceHash := strings.Trim(frontmatter["source_sha256"], "\"'")
+		bound := docSource != "" && filepath.ToSlash(filepath.Clean(docSource)) == filepath.ToSlash(filepath.Clean(sourceFile)) && docSymbol == symbol && docSourceHash != ""
+		freshness := ""
+		if bound {
+			if strings.EqualFold(docSourceHash, sourceHash) {
+				freshness = "current_unverified"
+				staleHint = "source fingerprint matches; documentation remains unverified until reviewed against code and tests"
+			} else {
+				freshness = "stale"
+				staleHint = "documented source fingerprint differs from current source; refresh this documentation"
+			}
+		}
 		sum := sha256.Sum256(data)
-		rankedMatches = append(rankedMatches, ranked{DocumentationMatch{File:filepath.ToSlash(rel), Extension:ext, Score:score, MatchCount:count, StaleHint:staleHint, Snippet:snippet, SHA256:hex.EncodeToString(sum[:])}})
+		rankedMatches = append(rankedMatches, ranked{DocumentationMatch{File:filepath.ToSlash(rel), Extension:ext, Score:score, MatchCount:count, StaleHint:staleHint, Snippet:snippet, SHA256:hex.EncodeToString(sum[:]), SourceBound:bound, FreshnessStatus:freshness, Verification:frontmatter["verification"]}})
 		return nil
 	})
 	sort.Slice(rankedMatches, func(i,j int) bool {
@@ -109,10 +128,41 @@ func collectDocumentationContext(root, sourceFile, symbol, signature string, ref
 	if len(result.Matches) > 0 {
 		result.Status = "found_unverified"
 		result.Assessment = "Relevant documentation passages were found and ranked by symbol/file-name matches. Relevance is heuristic; confirm claims against current code and contracts before relying on them."
-		for _, m := range result.Matches { if strings.HasPrefix(m.StaleHint, "documentation predates") { result.Status = "possibly_stale"; break } }
+		for _, m := range result.Matches { if m.FreshnessStatus == "stale" || strings.HasPrefix(m.StaleHint, "documentation predates") { result.Status = "possibly_stale"; break } }
 	}
 	if len(result.UnsupportedFormats) > 0 { result.Assessment += " Binary PDF/office documents were detected but not parsed; a safe text-extraction adapter is needed to use their contents." }
 	return result
+}
+
+
+func parseDocumentationFrontmatter(content string) map[string]string {
+	values := make(map[string]string)
+	content = strings.TrimPrefix(strings.ReplaceAll(content, "\r\n", "\n"), "\ufeff")
+	if !strings.HasPrefix(content, "---\n") {
+		return values
+	}
+	end := strings.Index(content[4:], "\n---")
+	if end < 0 {
+		return values
+	}
+	frontmatter := content[4 : 4+end]
+	for _, line := range strings.Split(frontmatter, "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+		if unquoted, err := strconv.Unquote(value); err == nil {
+			value = unquoted
+		} else {
+			value = strings.Trim(value, "\"'")
+		}
+		if key != "" {
+			values[key] = value
+		}
+	}
+	return values
 }
 
 func defaultDocumentationSkipDir(name string) bool {
