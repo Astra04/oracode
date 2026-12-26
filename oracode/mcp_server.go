@@ -438,6 +438,17 @@ func (s *MCPServer) handle(req mcpRequest) mcpResponse {
 
 			// ==================== PHASE 2: ANALYSIS & PLANNING ====================
 			{
+				Name:        "scalpel_documentation_project_scope",
+				Description: "Build a documentation brief for a whole workspace or scoped SDK/plugin directory. Returns a source-file inventory grouped by language/extension and a bounded Git commit timeline with changed paths, so an LLM can document architecture and explain how the code evolved. Git messages and changed paths are historical evidence, not proof of intent; inspect diffs for important decisions.",
+				InputSchema: map[string]interface{}{
+					"type": "object",
+					"properties": map[string]interface{}{
+						"path": map[string]string{"type": "string", "description": "Optional workspace-relative directory or file scope, e.g. sdk or wordpress-plugin"},
+						"commit_limit": map[string]string{"type": "integer", "description": "Git history limit (default 30, maximum 100)"},
+					},
+				},
+			},
+			{
 				Name:        "scalpel_write_documentation_draft",
 				Description: "Persist an LLM-authored code documentation draft under .oracode/docs. Requires the current source SHA-256 from scalpel_prepare_edit_context; refuses stale source or unreviewed overwrites. Document purpose, behavior, contracts, callers, side effects, invariants, examples and unresolved questions. Drafts are explicitly marked unverified.",
 				InputSchema: map[string]interface{}{
@@ -1670,6 +1681,16 @@ func (s *MCPServer) dispatchToolCall(req mcpRequest, toolName string, arguments 
 		return textResp(req.ID, renderModuleInfo(file, info))
 
 	// ===== PHASE 2: ANALYSIS & PLANNING =====
+	case "scalpel_documentation_project_scope":
+		path, _ := params.Arguments["path"].(string)
+		limit := intArg(params.Arguments, "commit_limit", defaultDocumentationHistoryLimit)
+		ctx, err := s.DocumentationProjectScope(path, limit)
+		if err != nil {
+			return errResp(req.ID, err.Error())
+		}
+		out, _ := json.MarshalIndent(ctx, "", "  ")
+		return textResp(req.ID, "## Documentation Project Scope\n```json\n"+string(out)+"\n```")
+
 	case "scalpel_write_documentation_draft":
 		file, _ := params.Arguments["file"].(string)
 		symbol, _ := params.Arguments["symbol"].(string)
