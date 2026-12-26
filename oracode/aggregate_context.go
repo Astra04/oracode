@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 )
 
 type EditContext struct {
@@ -103,4 +102,3 @@ func editVerificationHints(root string, lang Language, file string) []string {
 	return hints
 }
 
-var _ = strings.TrimSpace
