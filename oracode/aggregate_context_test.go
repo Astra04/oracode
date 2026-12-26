@@ -26,7 +26,7 @@ func newPreparedContextServer(t *testing.T, files map[string]string) *MCPServer 
 	for name := range files {
 		lang, ok := DetectOraLanguage(name)
 		if !ok {
-			t.Fatalf("no language detected for %s", name)
+			continue // Documentation fixtures are read by PrepareEditContext, not the code index.
 		}
 		if err := idx.IndexFile(name, lang); err != nil {
 			t.Fatalf("index %s: %v", name, err)
