@@ -1738,11 +1738,14 @@ func (s *MCPServer) dispatchToolCall(req mcpRequest, toolName string, arguments 
 			return errResp(req.ID, err.Error())
 		}
 		if def.Language != LanguageGo {
-			snippet, err := s.sourceRange(def.File, def.Line, def.Line+80)
+			if s.ops == nil {
+				return errResp(req.ID, "structured symbol reader unavailable")
+			}
+			snippet, err := s.ops.SymbolBody(def.File, name)
 			if err != nil {
 				return errResp(req.ID, err.Error())
 			}
-			return textResp(req.ID, snippet)
+			return textResp(req.ID, fmt.Sprintf("## Symbol `%s` in `%s`\\n\\n\\u0060``%s\\n%s\\n```", name, def.File, def.Language, snippet))
 		}
 		fset := token.NewFileSet()
 		file, err := parser.ParseFile(fset, "", data, 0)
