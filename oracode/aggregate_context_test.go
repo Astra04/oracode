@@ -129,3 +129,43 @@ func TestPrepareEditContextReportsMissingDocumentation(t *testing.T) {
 		t.Fatalf("expected missing documentation status, got %+v", ctx.Documentation)
 	}
 }
+
+func TestWriteDocumentationDraftBindsDraftToPreparedSourceHash(t *testing.T) {
+	server := newPreparedContextServer(t, map[string]string{
+		"service.go": "package sample\nfunc NormalizeName(value string) string { return value }\n",
+	})
+	defer server.Close()
+	ctx, err := server.PrepareEditContext("service.go", "NormalizeName", "", 2)
+	if err != nil { t.Fatal(err) }
+	path, docHash, err := server.WriteDocumentationDraft("service.go", "NormalizeName", ctx.FileSHA256, "## Purpose\nNormalizes a name before persistence.\n", "")
+	if err != nil { t.Fatal(err) }
+	if !strings.HasPrefix(path, ".oracode/docs/symbols/") || docHash == "" { t.Fatalf("unexpected documentation result: %s %s", path, docHash) }
+	abs, err := server.idx.Policy.ResolveWorkspacePath(path)
+	if err != nil { t.Fatal(err) }
+	data, err := os.ReadFile(abs)
+	if err != nil { t.Fatal(err) }
+	if !strings.Contains(string(data), "verification: unverified") || !strings.Contains(string(data), ctx.FileSHA256) {
+		t.Fatalf("draft must retain source provenance and unverified status: %s", data)
+	}
+	if _, _, err := server.WriteDocumentationDraft("service.go", "NormalizeName", ctx.FileSHA256, "## Updated\n", "wrong-hash"); err == nil {
+		t.Fatal("expected stale documentation hash to prevent overwrite")
+	}
+	if _, _, err := server.WriteDocumentationDraft("service.go", "NormalizeName", ctx.FileSHA256, "## Updated\n", docHash); err != nil {
+		t.Fatalf("expected matching documentation hash to allow update: %v", err)
+	}
+}
+
+func TestWriteDocumentationDraftRejectsChangedSource(t *testing.T) {
+	server := newPreparedContextServer(t, map[string]string{
+		"service.go": "package sample\nfunc NormalizeName(value string) string { return value }\n",
+	})
+	defer server.Close()
+	ctx, err := server.PrepareEditContext("service.go", "NormalizeName", "", 2)
+	if err != nil { t.Fatal(err) }
+	abs, err := server.idx.Policy.ResolveWorkspacePath("service.go")
+	if err != nil { t.Fatal(err) }
+	if err := os.WriteFile(abs, []byte("package sample\nfunc NormalizeName(value string) string { return value + \"!\" }\n"), 0o600); err != nil { t.Fatal(err) }
+	if _, _, err := server.WriteDocumentationDraft("service.go", "NormalizeName", ctx.FileSHA256, "## Purpose\nDraft.\n", ""); err == nil {
+		t.Fatal("expected changed source to reject documentation generated from stale context")
+	}
+}
