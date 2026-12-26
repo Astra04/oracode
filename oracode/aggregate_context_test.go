@@ -100,3 +100,32 @@ func TestPrepareEditContextRejectsAmbiguousDefinitionsInFile(t *testing.T) {
 		t.Fatal("expected same-named methods in one file to be rejected as ambiguous")
 	}
 }
+
+func TestPrepareEditContextRetrievesRelatedDocumentation(t *testing.T) {
+	server := newPreparedContextServer(t, map[string]string{
+		"service.go": "package sample\nfunc NormalizeName(value string) string { return value }\n",
+		"docs/naming.md": "# Naming contract\nNormalizeName trims user-provided names before persistence.\n",
+		"docs/unrelated.md": "# Payments\nThis describes invoice reconciliation.\n",
+	})
+	defer server.Close()
+	ctx, err := server.PrepareEditContext("service.go", "NormalizeName", "", 2)
+	if err != nil { t.Fatal(err) }
+	if ctx.Documentation.Status != "found_unverified" || len(ctx.Documentation.Matches) == 0 {
+		t.Fatalf("expected relevant documentation, got %+v", ctx.Documentation)
+	}
+	if ctx.Documentation.Matches[0].File != "docs/naming.md" {
+		t.Fatalf("expected naming docs to rank first, got %+v", ctx.Documentation.Matches[0])
+	}
+}
+
+func TestPrepareEditContextReportsMissingDocumentation(t *testing.T) {
+	server := newPreparedContextServer(t, map[string]string{
+		"service.go": "package sample\nfunc NormalizeName(value string) string { return value }\n",
+	})
+	defer server.Close()
+	ctx, err := server.PrepareEditContext("service.go", "NormalizeName", "", 2)
+	if err != nil { t.Fatal(err) }
+	if ctx.Documentation.Status != "missing" {
+		t.Fatalf("expected missing documentation status, got %+v", ctx.Documentation)
+	}
+}
