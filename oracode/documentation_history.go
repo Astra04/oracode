@@ -1,6 +1,8 @@
 package oracode
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,6 +17,7 @@ const maxDocumentationHistoryLimit = 100
 
 type DocumentationProjectContext struct {
 	Scope          string                    `json:"scope"`
+	ScopeSHA256    string                    `json:"scope_sha256"`
 	GeneratedAt    string                    `json:"generated_at"`
 	SourceFiles    []DocumentationSourceFile `json:"source_files,omitempty"`
 	SourceCount    int                       `json:"source_count"`
@@ -28,6 +31,7 @@ type DocumentationSourceFile struct {
 	Path      string `json:"path"`
 	Language  string `json:"language"`
 	Extension string `json:"extension"`
+	SHA256    string `json:"sha256"`
 }
 
 type DocumentationCommit struct {
@@ -93,8 +97,14 @@ func (s *MCPServer) DocumentationProjectScope(scope string, limit int) (*Documen
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(path))
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("cannot hash %s: %v", rel, readErr))
+			return nil
+		}
+		fileSum := sha256.Sum256(data)
 		result.SourceFiles = append(result.SourceFiles, DocumentationSourceFile{
-			Path: filepath.ToSlash(rel), Language: string(lang), Extension: ext,
+			Path: filepath.ToSlash(rel), Language: string(lang), Extension: ext, SHA256: hex.EncodeToString(fileSum[:]),
 		})
 		result.ExtensionCounts[ext]++
 		result.SourceCount++
@@ -104,6 +114,11 @@ func (s *MCPServer) DocumentationProjectScope(scope string, limit int) (*Documen
 		result.Warnings = append(result.Warnings, "source inventory incomplete: "+walkErr.Error())
 	}
 	sort.Slice(result.SourceFiles, func(i, j int) bool { return result.SourceFiles[i].Path < result.SourceFiles[j].Path })
+	scopeHash := sha256.New()
+	for _, file := range result.SourceFiles {
+		_, _ = fmt.Fprintf(scopeHash, "%s\x00%s\n", file.Path, file.SHA256)
+	}
+	result.ScopeSHA256 = hex.EncodeToString(scopeHash.Sum(nil))
 
 	args := []string{"-C", root, "log", "--date=iso-strict", "--pretty=format:%H%x1f%ad%x1f%an%x1f%s", "--name-status", "-n", fmt.Sprint(limit)}
 	if scope != "." {
