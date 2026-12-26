@@ -449,6 +449,21 @@ func (s *MCPServer) handle(req mcpRequest) mcpResponse {
 				},
 			},
 			{
+				Name:        "scalpel_write_project_documentation",
+				Description: "Persist a page in a multi-page project documentation set under .oracode/docs/projects. Bind it to the source inventory fingerprint returned by scalpel_documentation_project_scope; refuses if any scoped source file changed. Use separate pages such as overview, architecture, modules, public-api, data-flows, security, testing, operations and history. Pages are drafts until verified.",
+				InputSchema: map[string]interface{}{
+					"type": "object",
+					"properties": map[string]interface{}{
+						"path": map[string]string{"type": "string", "description": "Same scope path used with scalpel_documentation_project_scope"},
+						"name": map[string]string{"type": "string", "description": "Page name, e.g. architecture or public-api"},
+						"scope_sha256": map[string]string{"type": "string", "description": "Exact scope_sha256 from scalpel_documentation_project_scope"},
+						"content": map[string]string{"type": "string", "description": "Complete Markdown page content"},
+						"expected_doc_sha256": map[string]string{"type": "string", "description": "Required when updating an existing page; hash of current page"},
+					},
+					"required": []string{"path", "name", "scope_sha256", "content"},
+				},
+			},
+			{
 				Name:        "scalpel_write_documentation_draft",
 				Description: "Persist an LLM-authored code documentation draft under .oracode/docs. Requires the current source SHA-256 from scalpel_prepare_edit_context; refuses stale source or unreviewed overwrites. Document purpose, behavior, contracts, callers, side effects, invariants, examples and unresolved questions. Drafts are explicitly marked unverified.",
 				InputSchema: map[string]interface{}{
@@ -1690,6 +1705,18 @@ func (s *MCPServer) dispatchToolCall(req mcpRequest, toolName string, arguments 
 		}
 		out, _ := json.MarshalIndent(ctx, "", "  ")
 		return textResp(req.ID, "## Documentation Project Scope\n```json\n"+string(out)+"\n```")
+
+	case "scalpel_write_project_documentation":
+		path, _ := params.Arguments["path"].(string)
+		name, _ := params.Arguments["name"].(string)
+		scopeHash, _ := params.Arguments["scope_sha256"].(string)
+		content, _ := params.Arguments["content"].(string)
+		expectedDocHash, _ := params.Arguments["expected_doc_sha256"].(string)
+		docPath, docHash, err := s.WriteProjectDocumentation(path, name, scopeHash, content, expectedDocHash)
+		if err != nil {
+			return errResp(req.ID, err.Error())
+		}
+		return textResp(req.ID, fmt.Sprintf("Project documentation saved: %s\\nDocumentation SHA-256: %s\\nStatus: draft / unverified.", docPath, docHash))
 
 	case "scalpel_write_documentation_draft":
 		file, _ := params.Arguments["file"].(string)
