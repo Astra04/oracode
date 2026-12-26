@@ -162,7 +162,7 @@ func (s *MCPServer) PrepareEditContext(file, symbol, moduleName string, depth in
 			ctx.Warnings = append(ctx.Warnings, fmt.Sprintf("module summary unavailable: %v", e))
 		}
 	}
-	ctx.Documentation = collectDocumentationContext(s.idx.Policy.WorkspaceRoot, file, symbol, ctx.Signature, ctx.References, abs)
+	ctx.Documentation = collectDocumentationContext(s.idx.Policy.WorkspaceRoot, file, symbol, ctx.Signature, ctx.References, abs, ctx.FileSHA256)
 	if ctx.Documentation.Status == "missing" {
 		ctx.Warnings = append(ctx.Warnings, "no matching project documentation found; document the behavior and contracts after verification")
 	} else if ctx.Documentation.Status == "possibly_stale" {
