@@ -311,7 +311,7 @@ func (s *SurgicalOps) readStructuredSymbol(file, name string) (string, error) {
 	source, err := os.ReadFile(absPath)
 	if err != nil { return "", err }
 
-	type candidate struct { source []byte; node *gotreesitter.Node; lang Language }
+	type candidate struct { source []byte; start, end int }
 	var matches []candidate
 	parse := func(src []byte, parseLang Language) error {
 		cst, parseErr := s.idx.Pool.ParseSource(file, parseLang, src)
@@ -325,9 +325,12 @@ func (s *SurgicalOps) readStructuredSymbol(file, name string) (string, error) {
 			if n == nil { return }
 			nameNode := n.ChildByFieldName("name", cst.Tree.Language())
 			if nameNode != nil && strings.TrimSpace(nameNode.Text(src)) == name {
-				matches = append(matches, candidate{source: append([]byte(nil), src...), node: n, lang: parseLang})
+				matches = append(matches, candidate{
+					source: append([]byte(nil), src...),
+					start: int(n.StartByte()), end: int(n.EndByte()),
+				})
 			}
-			for i:=0; i<n.ChildCount(); i++ { walk(n.Child(i)) }
+			for i := 0; i < n.ChildCount(); i++ { walk(n.Child(i)) }
 		}
 		walk(cst.Tree.RootNode())
 		return nil
@@ -350,19 +353,18 @@ func (s *SurgicalOps) readStructuredSymbol(file, name string) (string, error) {
 		if err := parse(source, lang); err != nil { return "", err }
 	}
 	if len(matches) == 0 { return "", fmt.Errorf("symbol %q not found in structured source %s", name, file) }
-	// Prefer the smallest exact node range (e.g. a variable_declarator rather
-	// than its containing declaration); duplicate names are not guessed.
-	sort.Slice(matches, func(i,j int) bool {
-		return matches[i].node.EndByte()-matches[i].node.StartByte() < matches[j].node.EndByte()-matches[j].node.StartByte()
+	sort.Slice(matches, func(i, j int) bool {
+		return matches[i].end-matches[i].start < matches[j].end-matches[j].start
 	})
 	best := matches[0]
-	bestLen := best.node.EndByte()-best.node.StartByte()
-	if len(matches)>1 && matches[1].node.EndByte()-matches[1].node.StartByte()==bestLen {
+	bestLen := best.end-best.start
+	if len(matches) > 1 && matches[1].end-matches[1].start == bestLen {
 		return "", fmt.Errorf("symbol %q is ambiguous in %s (%d matching declarations)", name, file, len(matches))
 	}
-	start,end := int(best.node.StartByte()),int(best.node.EndByte())
-	if start<0 || end>len(best.source) || start>=end { return "", fmt.Errorf("invalid parser range for %q in %s", name,file) }
-	return string(best.source[start:end]), nil
+	if best.start < 0 || best.end > len(best.source) || best.start >= best.end {
+		return "", fmt.Errorf("invalid parser range for %q in %s", name, file)
+	}
+	return string(best.source[best.start:best.end]), nil
 }
 
 func parseDeclSnippet(snippet string) ([]dst.Decl, error) {
